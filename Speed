@@ -1,0 +1,191 @@
+-- Speed Control GUI (x1.5 / x2) dengan tombol ON/OFF + Minimize
+-- Letakkan sebagai LocalScript (StarterPlayerScripts / StarterGui) atau execute langsung.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local Event = ReplicatedStorage:WaitForChild("MatchSpeedControl")
+
+-- Hapus GUI lama jika script dijalankan ulang
+local old = player.PlayerGui:FindFirstChild("SpeedControlGui")
+if old then old:Destroy() end
+
+local NORMAL_SPEED = 1
+
+-- ===== Simpan & muat pengaturan terakhir =====
+local SAVE_FILE = "SpeedControl_State.txt"
+local canSave = type(writefile) == "function"
+	and type(readfile) == "function"
+	and type(isfile) == "function"
+
+local function saveSpeed(speed)
+	if canSave then
+		pcall(writefile, SAVE_FILE, tostring(speed))
+	end
+end
+
+local function loadSpeed()
+	if canSave then
+		local ok, data = pcall(function()
+			if isfile(SAVE_FILE) then
+				return readfile(SAVE_FILE)
+			end
+		end)
+		local n = ok and tonumber(data)
+		if n == 1 or n == 1.5 or n == 2 then
+			return n
+		end
+	end
+	return NORMAL_SPEED
+end
+
+local currentSpeed = loadSpeed()
+local minimized = true -- auto minimize saat pertama execute
+
+local FULL_SIZE = UDim2.new(0, 190, 0, 120)
+local MINI_SIZE = UDim2.new(0, 190, 0, 30)
+
+local COLOR_ON = Color3.fromRGB(46, 160, 67)
+local COLOR_OFF = Color3.fromRGB(180, 55, 55)
+
+-- ===== GUI =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "SpeedControlGui"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Size = MINI_SIZE
+main.Position = UDim2.new(0, 20, 0.4, 0)
+main.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+main.BorderSizePixel = 0
+main.ClipsDescendants = true
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 30)
+titleBar.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -40, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Game Speed"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = titleBar
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 26, 0, 22)
+minBtn.Position = UDim2.new(1, -30, 0, 4)
+minBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 85)
+minBtn.Text = "+"
+minBtn.TextColor3 = Color3.new(1, 1, 1)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 16
+minBtn.Parent = titleBar
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, 0, 1, -30)
+content.Position = UDim2.new(0, 0, 0, 30)
+content.BackgroundTransparency = 1
+content.Visible = false
+content.Parent = main
+
+local function makeButton(text, yPos)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -20, 0, 34)
+	b.Position = UDim2.new(0, 10, 0, yPos)
+	b.BackgroundColor3 = COLOR_OFF
+	b.Text = text .. ": OFF"
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 14
+	b.Parent = content
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	return b
+end
+
+local btn15 = makeButton("Speed x1.5", 8)
+local btn2 = makeButton("Speed x2", 48)
+
+-- ===== Logika =====
+local function updateButtons()
+	local is15 = currentSpeed == 1.5
+	local is2 = currentSpeed == 2
+	btn15.Text = "Speed x1.5: " .. (is15 and "ON" or "OFF")
+	btn15.BackgroundColor3 = is15 and COLOR_ON or COLOR_OFF
+	btn2.Text = "Speed x2: " .. (is2 and "ON" or "OFF")
+	btn2.BackgroundColor3 = is2 and COLOR_ON or COLOR_OFF
+end
+
+local function toggleSpeed(speed)
+	-- Jika sudah aktif -> matikan (kembali x1), jika belum -> aktifkan
+	if currentSpeed == speed then
+		currentSpeed = NORMAL_SPEED
+	else
+		currentSpeed = speed
+	end
+	Event:FireServer("SetSpeed", currentSpeed)
+	saveSpeed(currentSpeed)
+	updateButtons()
+end
+
+btn15.MouseButton1Click:Connect(function() toggleSpeed(1.5) end)
+btn2.MouseButton1Click:Connect(function() toggleSpeed(2) end)
+
+local function applyMinimize()
+	content.Visible = not minimized
+	main.Size = minimized and MINI_SIZE or FULL_SIZE
+	minBtn.Text = minimized and "+" or "-"
+end
+
+minBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	applyMinimize()
+end)
+
+-- ===== Drag (mouse & touch) =====
+local dragging, dragStart, startPos
+
+titleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+-- Inisialisasi
+updateButtons()
+applyMinimize() -- auto minimize di awal
+
+-- Terapkan speed terakhir yang tersimpan
+if currentSpeed ~= NORMAL_SPEED then
+	Event:FireServer("SetSpeed", currentSpeed)
+end
