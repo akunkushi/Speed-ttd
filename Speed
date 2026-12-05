@@ -1,4 +1,4 @@
---// Auto List Replay v5 (Smart Start + Auto Refill + Minimize + Anti AFK)
+--// Auto List Replay v5.1 (Fix Counter + Smart Start + Auto Refill + Minimize + Anti AFK)
 local Players = game:GetService("Players")
 local VirtualUser = game:GetService("VirtualUser")
 local lp = Players.LocalPlayer
@@ -64,7 +64,7 @@ local function btn(t, x, y, w, col, parent)
 end
 
 mk("TextLabel", {Size = UDim2.new(1, -40, 0, 28), Position = UDim2.new(0, 8, 0, 0),
-    BackgroundTransparency = 1, Text = "Auto List Replay v5", TextColor3 = Color3.new(1, 1, 1),
+    BackgroundTransparency = 1, Text = "Auto List Replay v5.1", TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left}, main)
 local bMin = btn("-", 226, 2, 28, Color3.fromRGB(90, 90, 130), main)
 bMin.Size = UDim2.new(0, 28, 0, 24)
@@ -141,8 +141,19 @@ old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
     return old(self, ...)
 end))
 
---========== COUNTER "x/10" ==========
+--========== COUNTER "x/10" (berdasarkan judul "Units For Sale") ==========
 local counterLabel = nil
+
+local function fullyVisible(o)
+    local cur = o
+    while cur and cur ~= pg do
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+        cur = cur.Parent
+    end
+    return cur == pg
+end
+
 local function parseCounter(o)
     if o:IsA("TextLabel") or o:IsA("TextButton") then
         local a, b = o.Text:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
@@ -152,24 +163,39 @@ local function parseCounter(o)
     end
 end
 
+local function findAnchor()
+    for _, o in ipairs(pg:GetDescendants()) do
+        if (o:IsA("TextLabel") or o:IsA("TextButton")) and fullyVisible(o) then
+            local t = o.Text:lower()
+            if t:find("units for sale", 1, true) or t:find("for sale", 1, true) then
+                return o
+            end
+        end
+    end
+end
+
+local function findCounter()
+    local anchor = findAnchor()
+    local best, bestDist
+    for _, o in ipairs(pg:GetDescendants()) do
+        if not o:IsDescendantOf(gui) and parseCounter(o) and fullyVisible(o) then
+            if not anchor then
+                return o
+            end
+            local d = (o.AbsolutePosition - anchor.AbsolutePosition).Magnitude
+            if not bestDist or d < bestDist then best, bestDist = o, d end
+        end
+    end
+    return best
+end
+
 local function getCounter()
-    if counterLabel and counterLabel:IsDescendantOf(pg) then
+    if counterLabel and counterLabel.Parent and fullyVisible(counterLabel) then
         local a, b = parseCounter(counterLabel)
         if a then return a, b end
     end
-    counterLabel = nil
-    local fallback
-    for _, o in ipairs(pg:GetDescendants()) do
-        local a, b = parseCounter(o)
-        if a then
-            if o.Visible then counterLabel = o; return a, b end
-            fallback = fallback or o
-        end
-    end
-    if fallback then
-        counterLabel = fallback
-        return parseCounter(fallback)
-    end
+    counterLabel = findCounter()
+    if counterLabel then return parseCounter(counterLabel) end
 end
 
 --========== ID ==========
@@ -208,11 +234,6 @@ local function fire(id)
 end
 
 --========== LOOP ISI SLOT (dipakai START & AUTO REFILL) ==========
--- Hanya mengirim saat ada slot kosong. Jika penuh, menunggu.
--- Tidak menunggu counter naik: setelah kirim, cukup jeda sesuai Delay.
--- stopWhenNoId = true  -> berhenti kalau ID habis (START)
--- stopWhenNoId = false -> terus memantau (AUTO REFILL)
--- Return: alasan berhenti
 local function fillLoop(isActive, stopWhenNoId)
     local sentCount, fails = 0, 0
     while isActive() do
@@ -239,7 +260,6 @@ local function fillLoop(isActive, stopWhenNoId)
                     setStatus(("Slot kosong (%d/%d). Mengirim crate... (terkirim: %d)")
                         :format(cur, limit, sentCount))
                     task.wait(tonumber(delayB.Text) or 3)
-                    -- pengaman: kalau counter tidak naik berkali-kali, berhenti
                     local c = getCounter()
                     if c and c <= cur then fails += 1 else fails = 0 end
                     if fails >= 5 then
@@ -255,8 +275,9 @@ end
 --========== TOMBOL ==========
 bScan.MouseButton1Click:Connect(function()
     local ids = collectIds()
-    setStatus("ID ditemukan: " .. #ids .. (#ids > 0 and ("\ncontoh: " .. ids[1])
-        or "\nKosong. Isi ID manual (pisah koma/spasi)."))
+    local cur, mx = getCounter()
+    local cinfo = cur and ("\nCounter: " .. cur .. "/" .. mx) or "\nCounter: tidak ketemu"
+    setStatus("ID ditemukan: " .. #ids .. cinfo .. (#ids > 0 and ("\ncontoh: " .. ids[1]) or ""))
 end)
 
 bTest.MouseButton1Click:Connect(function()
