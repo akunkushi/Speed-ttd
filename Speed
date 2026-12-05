@@ -1,191 +1,321 @@
--- Speed Control GUI (x1.5 / x2) dengan tombol ON/OFF + Minimize
--- Letakkan sebagai LocalScript (StarterPlayerScripts / StarterGui) atau execute langsung.
-
+--// Auto List Replay v4 (Auto Refill + Minimize + Anti AFK)
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local lp = Players.LocalPlayer
+local pg = lp:WaitForChild("PlayerGui")
 
-local player = Players.LocalPlayer
-local Event = ReplicatedStorage:WaitForChild("MatchSpeedControl")
+local template = nil
+local running = false
+local auto = false
+local runId = 0
+local sent = {}
+local antiAfk = true
+local afkCount = 0
+local status = "Lakukan Put on Sale 1x manual dulu untuk merekam"
+local function setStatus(s) status = s end
 
--- Hapus GUI lama jika script dijalankan ulang
-local old = player.PlayerGui:FindFirstChild("SpeedControlGui")
-if old then old:Destroy() end
+pcall(function()
+    local p = (gethui and gethui()) or game:GetService("CoreGui")
+    local o = p:FindFirstChild("ReplayUI"); if o then o:Destroy() end
+end)
 
-local NORMAL_SPEED = 1
-
--- ===== Simpan & muat pengaturan terakhir =====
-local SAVE_FILE = "SpeedControl_State.txt"
-local canSave = type(writefile) == "function"
-	and type(readfile) == "function"
-	and type(isfile) == "function"
-
-local function saveSpeed(speed)
-	if canSave then
-		pcall(writefile, SAVE_FILE, tostring(speed))
-	end
-end
-
-local function loadSpeed()
-	if canSave then
-		local ok, data = pcall(function()
-			if isfile(SAVE_FILE) then
-				return readfile(SAVE_FILE)
-			end
-		end)
-		local n = ok and tonumber(data)
-		if n == 1 or n == 1.5 or n == 2 then
-			return n
-		end
-	end
-	return NORMAL_SPEED
-end
-
-local currentSpeed = loadSpeed()
-local minimized = true -- auto minimize saat pertama execute
-
-local FULL_SIZE = UDim2.new(0, 190, 0, 120)
-local MINI_SIZE = UDim2.new(0, 190, 0, 30)
-
-local COLOR_ON = Color3.fromRGB(46, 160, 67)
-local COLOR_OFF = Color3.fromRGB(180, 55, 55)
-
--- ===== GUI =====
+--========== UI ==========
 local gui = Instance.new("ScreenGui")
-gui.Name = "SpeedControlGui"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
+gui.Name = "ReplayUI"; gui.ResetOnSpawn = false; gui.DisplayOrder = 999
+pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = pg end
 
-local main = Instance.new("Frame")
-main.Size = MINI_SIZE
-main.Position = UDim2.new(0, 20, 0.4, 0)
-main.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
-main.BorderSizePixel = 0
+local FULL_H, MINI_H = 360, 28
+local main = Instance.new("Frame", gui)
+main.Size = UDim2.new(0, 260, 0, FULL_H)
+main.Position = UDim2.new(0, 10, 0.5, -180)
+main.BackgroundColor3 = Color3.fromRGB(20, 24, 36)
 main.ClipsDescendants = true
-main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+main.Active = true; main.Draggable = true
+Instance.new("UICorner", main)
 
-local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, 30)
-titleBar.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-titleBar.BorderSizePixel = 0
-titleBar.Parent = main
+-- isi UI ada di "body" supaya mudah disembunyikan saat minimize
+local body = Instance.new("Frame", main)
+body.Size = UDim2.new(1, 0, 1, 0)
+body.BackgroundTransparency = 1
 
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -40, 1, 0)
-title.Position = UDim2.new(0, 10, 0, 0)
-title.BackgroundTransparency = 1
-title.Text = "Game Speed"
-title.TextColor3 = Color3.new(1, 1, 1)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 14
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = titleBar
-
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 26, 0, 22)
-minBtn.Position = UDim2.new(1, -30, 0, 4)
-minBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 85)
-minBtn.Text = "+"
-minBtn.TextColor3 = Color3.new(1, 1, 1)
-minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 16
-minBtn.Parent = titleBar
-Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
-
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, 0, 1, -30)
-content.Position = UDim2.new(0, 0, 0, 30)
-content.BackgroundTransparency = 1
-content.Visible = false
-content.Parent = main
-
-local function makeButton(text, yPos)
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(1, -20, 0, 34)
-	b.Position = UDim2.new(0, 10, 0, yPos)
-	b.BackgroundColor3 = COLOR_OFF
-	b.Text = text .. ": OFF"
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 14
-	b.Parent = content
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-	return b
+local function mk(c, p, parent)
+    local o = Instance.new(c)
+    for k, v in pairs(p) do o[k] = v end
+    o.Parent = parent or body
+    return o
+end
+local function lbl(t, y)
+    mk("TextLabel", {Position = UDim2.new(0, 10, 0, y), Size = UDim2.new(0, 70, 0, 24),
+        BackgroundTransparency = 1, Text = t, TextColor3 = Color3.new(1, 1, 1),
+        Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left})
+end
+local function box(txt, y)
+    return mk("TextBox", {Position = UDim2.new(0, 85, 0, y), Size = UDim2.new(0, 165, 0, 24),
+        BackgroundColor3 = Color3.fromRGB(45, 55, 80), Text = txt,
+        TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.Gotham, TextSize = 12,
+        ClearTextOnFocus = false})
+end
+local function btn(t, x, y, w, col, parent)
+    local b = mk("TextButton", {Position = UDim2.new(0, x, 0, y), Size = UDim2.new(0, w, 0, 28),
+        BackgroundColor3 = col or Color3.fromRGB(60, 70, 110), Text = t,
+        TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 12}, parent)
+    Instance.new("UICorner", b)
+    return b
 end
 
-local btn15 = makeButton("Speed x1.5", 8)
-local btn2 = makeButton("Speed x2", 48)
+-- judul + tombol minimize (menempel di main, bukan body)
+mk("TextLabel", {Size = UDim2.new(1, -40, 0, 28), Position = UDim2.new(0, 8, 0, 0),
+    BackgroundTransparency = 1, Text = "Auto List Replay v4", TextColor3 = Color3.new(1, 1, 1),
+    Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left}, main)
+local bMin = btn("-", 226, 2, 28, Color3.fromRGB(90, 90, 130), main)
+bMin.Size = UDim2.new(0, 28, 0, 24)
 
--- ===== Logika =====
-local function updateButtons()
-	local is15 = currentSpeed == 1.5
-	local is2 = currentSpeed == 2
-	btn15.Text = "Speed x1.5: " .. (is15 and "ON" or "OFF")
-	btn15.BackgroundColor3 = is15 and COLOR_ON or COLOR_OFF
-	btn2.Text = "Speed x2: " .. (is2 and "ON" or "OFF")
-	btn2.BackgroundColor3 = is2 and COLOR_ON or COLOR_OFF
-end
+lbl("Harga", 32);      local priceB = box("7000", 32)
+lbl("Delay (s)", 60);  local delayB = box("5", 60)
+lbl("Max slot", 88);   local maxB = box("10", 88)
+lbl("ID manual", 116); local idsB = box("", 116)
+local bScan = btn("Scan ID", 10, 148, 115)
+local bTest = btn("Test 1x", 135, 148, 115)
+local bRun  = btn("START (isi sekali)", 10, 182, 240, Color3.fromRGB(0, 150, 70))
+local bAuto = btn("AUTO REFILL: OFF", 10, 216, 240, Color3.fromRGB(120, 80, 200))
+local bAfk  = btn("ANTI AFK: ON", 10, 250, 240, Color3.fromRGB(0, 140, 100))
+local st = mk("TextLabel", {Position = UDim2.new(0, 10, 0, 286), Size = UDim2.new(1, -20, 0, 68),
+    BackgroundTransparency = 1, Text = status,
+    TextColor3 = Color3.fromRGB(180, 220, 255), Font = Enum.Font.Gotham, TextSize = 11,
+    TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top})
 
-local function toggleSpeed(speed)
-	-- Jika sudah aktif -> matikan (kembali x1), jika belum -> aktifkan
-	if currentSpeed == speed then
-		currentSpeed = NORMAL_SPEED
-	else
-		currentSpeed = speed
-	end
-	Event:FireServer("SetSpeed", currentSpeed)
-	saveSpeed(currentSpeed)
-	updateButtons()
-end
-
-btn15.MouseButton1Click:Connect(function() toggleSpeed(1.5) end)
-btn2.MouseButton1Click:Connect(function() toggleSpeed(2) end)
-
-local function applyMinimize()
-	content.Visible = not minimized
-	main.Size = minimized and MINI_SIZE or FULL_SIZE
-	minBtn.Text = minimized and "+" or "-"
-end
-
-minBtn.MouseButton1Click:Connect(function()
-	minimized = not minimized
-	applyMinimize()
+-- minimize
+local minimized = false
+bMin.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    body.Visible = not minimized
+    main.Size = UDim2.new(0, 260, 0, minimized and MINI_H or FULL_H)
+    bMin.Text = minimized and "+" or "-"
 end)
 
--- ===== Drag (mouse & touch) =====
-local dragging, dragStart, startPos
-
-titleBar.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-		dragStart = input.Position
-		startPos = main.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-			end
-		end)
-	end
+-- UI hanya diperbarui dari thread executor ini
+task.spawn(function()
+    while gui.Parent do
+        st.Text = status
+        bAfk.Text = antiAfk and ("ANTI AFK: ON (" .. afkCount .. "x)") or "ANTI AFK: OFF"
+        bAfk.BackgroundColor3 = antiAfk and Color3.fromRGB(0, 140, 100) or Color3.fromRGB(90, 90, 110)
+        task.wait(0.2)
+    end
 end)
 
-UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-		or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		main.Position = UDim2.new(
-			startPos.X.Scale, startPos.X.Offset + delta.X,
-			startPos.Y.Scale, startPos.Y.Offset + delta.Y
-		)
-	end
-end)
-
--- Inisialisasi
-updateButtons()
-applyMinimize() -- auto minimize di awal
-
--- Terapkan speed terakhir yang tersimpan
-if currentSpeed ~= NORMAL_SPEED then
-	Event:FireServer("SetSpeed", currentSpeed)
+--========== ANTI AFK ==========
+local function antiAfkPulse()
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new(0, 0))
+    end)
+    afkCount += 1
 end
+
+local idleConn = lp.Idled:Connect(function()
+    if antiAfk then antiAfkPulse() end
+end)
+gui.Destroying:Connect(function() idleConn:Disconnect() end)
+
+-- cadangan: pulse berkala tiap 55 detik
+task.spawn(function()
+    while gui.Parent do
+        task.wait(55)
+        if antiAfk then antiAfkPulse() end
+    end
+end)
+
+bAfk.MouseButton1Click:Connect(function()
+    antiAfk = not antiAfk
+end)
+
+--========== HOOK: rekam template ==========
+local old
+old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+    local m = getnamecallmethod()
+    if m == "FireServer" and not checkcaller() and typeof(self) == "Instance"
+        and self.Name == "DataRemote" then
+        local t = ...
+        local inner = (type(t) == "table" and type(t[1]) == "table") and t[1] or t
+        if type(inner) == "table" and type(inner[3]) == "string"
+            and type(inner[4]) == "string" and type(inner[5]) == "number" then
+            local copy = {}
+            for k, v in pairs(inner) do copy[k] = v end
+            template = {remote = self, t = copy, wrapped = (inner ~= t)}
+            sent[inner[4]] = true
+            setStatus("Template terekam (" .. tostring(inner[3]) .. "). Tekan Scan ID.")
+        end
+    end
+    return old(self, ...)
+end))
+
+--========== COUNTER "x/10" ==========
+local counterLabel = nil
+local function parseCounter(o)
+    if o:IsA("TextLabel") or o:IsA("TextButton") then
+        local a, b = o.Text:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+        if a and b and tonumber(b) <= 30 and tonumber(b) >= 5 then
+            return tonumber(a), tonumber(b)
+        end
+    end
+end
+
+local function getCounter()
+    if counterLabel and counterLabel:IsDescendantOf(pg) then
+        local a, b = parseCounter(counterLabel)
+        if a then return a, b end
+    end
+    counterLabel = nil
+    local fallback
+    for _, o in ipairs(pg:GetDescendants()) do
+        local a, b = parseCounter(o)
+        if a then
+            if o.Visible then counterLabel = o; return a, b end
+            fallback = fallback or o
+        end
+    end
+    if fallback then
+        counterLabel = fallback
+        return parseCounter(fallback)
+    end
+end
+
+--========== ID ==========
+local function collectIds()
+    local ids, seen = {}, {}
+    for id in idsB.Text:gmatch("[%w]+") do
+        if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+    end
+    for _, o in ipairs(pg:GetDescendants()) do
+        local n = o.Name
+        if #n == 20 and n:match("^%x+$") and not seen[n] then
+            seen[n] = true; ids[#ids + 1] = n
+        end
+    end
+    return ids
+end
+
+local function nextId()
+    for _, i in ipairs(collectIds()) do
+        if not sent[i] then return i end
+    end
+end
+
+local function fire(id)
+    if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return false end
+    local t = {}
+    for k, v in pairs(template.t) do t[k] = v end
+    t[4] = id
+    t[5] = tonumber(priceB.Text) or 7000
+    if template.wrapped then
+        template.remote:FireServer({t})
+    else
+        template.remote:FireServer(t)
+    end
+    return true
+end
+
+--========== TOMBOL ==========
+bScan.MouseButton1Click:Connect(function()
+    local ids = collectIds()
+    setStatus("ID ditemukan: " .. #ids .. (#ids > 0 and ("\ncontoh: " .. ids[1])
+        or "\nKosong. Isi ID manual (pisah koma/spasi)."))
+end)
+
+bTest.MouseButton1Click:Connect(function()
+    local id = nextId()
+    if not id then setStatus("Tidak ada ID baru. Scan / isi manual."); return end
+    if fire(id) then
+        sent[id] = true
+        setStatus("Test terkirim: " .. id .. "\nCek apakah masuk marketplace.")
+    end
+end)
+
+bRun.MouseButton1Click:Connect(function()
+    if running then running = false; return end
+    if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return end
+    if #collectIds() == 0 then setStatus("Tidak ada ID."); return end
+    running = true
+    bRun.Text = "STOP"; bRun.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    task.spawn(function()
+        local n, limit = 0, tonumber(maxB.Text) or 10
+        while running and n < limit do
+            local id = nextId()
+            if not id then break end
+            if not fire(id) then break end
+            sent[id] = true; n += 1
+            setStatus(("Terkirim %d/%d"):format(n, limit))
+            task.wait(tonumber(delayB.Text) or 5)
+        end
+        running = false
+        bRun.Text = "START (isi sekali)"; bRun.BackgroundColor3 = Color3.fromRGB(0, 150, 70)
+        setStatus("Selesai. Terkirim: " .. n)
+    end)
+end)
+
+--========== AUTO REFILL ==========
+local function setAutoUI(on)
+    bAuto.Text = on and "AUTO REFILL: ON" or "AUTO REFILL: OFF"
+    bAuto.BackgroundColor3 = on and Color3.fromRGB(0, 160, 190) or Color3.fromRGB(120, 80, 200)
+end
+
+bAuto.MouseButton1Click:Connect(function()
+    if auto then
+        auto = false; runId += 1; setAutoUI(false)
+        setStatus("Auto refill dimatikan.")
+        return
+    end
+    if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return end
+    if not getCounter() then
+        setStatus("Counter x/10 tidak ketemu. Buka menu marketplace dulu.")
+        return
+    end
+    auto = true; runId += 1; setAutoUI(true)
+    local myId = runId
+    task.spawn(function()
+        local fails, refilled = 0, 0
+        while auto and runId == myId do
+            local cur, mx = getCounter()
+            if not cur then
+                setStatus("Counter tidak terbaca. Buka menu marketplace.")
+                task.wait(2)
+            else
+                local limit = math.min(tonumber(maxB.Text) or 10, mx)
+                if cur < limit then
+                    local id = nextId()
+                    if not id then
+                        setStatus(("Slot kosong (%d/%d) tapi tidak ada ID crate baru."):format(cur, limit))
+                        task.wait(3)
+                    else
+                        setStatus(("Slot kosong (%d/%d). Mengisi..."):format(cur, limit))
+                        fire(id); sent[id] = true
+                        local ok, t0 = false, os.clock()
+                        while os.clock() - t0 < 6 and auto and runId == myId do
+                            task.wait(0.3)
+                            local c = getCounter()
+                            if c and c > cur then ok = true; break end
+                        end
+                        if ok then
+                            fails = 0; refilled += 1
+                            task.wait(tonumber(delayB.Text) or 5)
+                        else
+                            fails += 1
+                            setStatus(("Counter tidak naik (%d/3)."):format(fails))
+                            if fails >= 3 then
+                                auto = false; setAutoUI(false)
+                                setStatus("Dihentikan: 3x gagal berturut-turut. Cek template/ID.")
+                                break
+                            end
+                            task.wait(2)
+                        end
+                    end
+                else
+                    setStatus(("Slot penuh %d/%d. Memantau... (refill: %d)"):format(cur, limit, refilled))
+                    task.wait(1)
+                end
+            end
+        end
+    end)
+end)
