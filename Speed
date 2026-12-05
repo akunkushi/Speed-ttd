@@ -1,4 +1,4 @@
---// Auto List Replay v4 (Auto Refill + Minimize + Anti AFK)
+--// Auto List Replay v6 (Slot-aware START + Auto Refill tanpa tunggu counter)
 local Players = game:GetService("Players")
 local VirtualUser = game:GetService("VirtualUser")
 local lp = Players.LocalPlayer
@@ -34,7 +34,6 @@ main.ClipsDescendants = true
 main.Active = true; main.Draggable = true
 Instance.new("UICorner", main)
 
--- isi UI ada di "body" supaya mudah disembunyikan saat minimize
 local body = Instance.new("Frame", main)
 body.Size = UDim2.new(1, 0, 1, 0)
 body.BackgroundTransparency = 1
@@ -64,20 +63,19 @@ local function btn(t, x, y, w, col, parent)
     return b
 end
 
--- judul + tombol minimize (menempel di main, bukan body)
 mk("TextLabel", {Size = UDim2.new(1, -40, 0, 28), Position = UDim2.new(0, 8, 0, 0),
-    BackgroundTransparency = 1, Text = "Auto List Replay v4", TextColor3 = Color3.new(1, 1, 1),
+    BackgroundTransparency = 1, Text = "Auto List Replay v6", TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left}, main)
 local bMin = btn("-", 226, 2, 28, Color3.fromRGB(90, 90, 130), main)
 bMin.Size = UDim2.new(0, 28, 0, 24)
 
 lbl("Harga", 32);      local priceB = box("7000", 32)
-lbl("Delay (s)", 60);  local delayB = box("5", 60)
+lbl("Delay (s)", 60);  local delayB = box("2", 60)
 lbl("Max slot", 88);   local maxB = box("10", 88)
 lbl("ID manual", 116); local idsB = box("", 116)
 local bScan = btn("Scan ID", 10, 148, 115)
 local bTest = btn("Test 1x", 135, 148, 115)
-local bRun  = btn("START (isi sekali)", 10, 182, 240, Color3.fromRGB(0, 150, 70))
+local bRun  = btn("START (isi slot kosong)", 10, 182, 240, Color3.fromRGB(0, 150, 70))
 local bAuto = btn("AUTO REFILL: OFF", 10, 216, 240, Color3.fromRGB(120, 80, 200))
 local bAfk  = btn("ANTI AFK: ON", 10, 250, 240, Color3.fromRGB(0, 140, 100))
 local st = mk("TextLabel", {Position = UDim2.new(0, 10, 0, 286), Size = UDim2.new(1, -20, 0, 68),
@@ -86,7 +84,6 @@ local st = mk("TextLabel", {Position = UDim2.new(0, 10, 0, 286), Size = UDim2.ne
     TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top})
 
--- minimize
 local minimized = false
 bMin.MouseButton1Click:Connect(function()
     minimized = not minimized
@@ -95,7 +92,6 @@ bMin.MouseButton1Click:Connect(function()
     bMin.Text = minimized and "+" or "-"
 end)
 
--- UI hanya diperbarui dari thread executor ini
 task.spawn(function()
     while gui.Parent do
         st.Text = status
@@ -119,7 +115,6 @@ local idleConn = lp.Idled:Connect(function()
 end)
 gui.Destroying:Connect(function() idleConn:Disconnect() end)
 
--- cadangan: pulse berkala tiap 55 detik
 task.spawn(function()
     while gui.Parent do
         task.wait(55)
@@ -127,9 +122,7 @@ task.spawn(function()
     end
 end)
 
-bAfk.MouseButton1Click:Connect(function()
-    antiAfk = not antiAfk
-end)
+bAfk.MouseButton1Click:Connect(function() antiAfk = not antiAfk end)
 
 --========== HOOK: rekam template ==========
 local old
@@ -203,6 +196,13 @@ local function nextId()
     end
 end
 
+local function idPresent(id)
+    for _, o in ipairs(pg:GetDescendants()) do
+        if o.Name == id then return true end
+    end
+    return false
+end
+
 local function fire(id)
     if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return false end
     local t = {}
@@ -217,6 +217,52 @@ local function fire(id)
     return true
 end
 
+--========== SLOT KOSONG (tanpa menunggu counter naik) ==========
+-- "pending" = crate yang baru dikirim tapi counter-nya mungkin belum update.
+-- Dipakai supaya satu slot kosong tidak diisi dua kali.
+local pending = {}
+local failStreak = 0
+local retries = {}
+local GRACE = 3.5 -- detik
+
+local function minDelay()
+    return math.max(tonumber(delayB.Text) or 2, 0.8)
+end
+
+local function prunePending()
+    local now = os.clock()
+    for i = #pending, 1, -1 do
+        local p = pending[i]
+        if now - p.t >= GRACE then
+            table.remove(pending, i)
+            if p.before and idPresent(p.id) then
+                -- crate masih di inventory: kemungkinan gagal, boleh dicoba ulang maks 2x
+                failStreak += 1
+                retries[p.id] = (retries[p.id] or 0) + 1
+                if retries[p.id] <= 2 then sent[p.id] = nil end
+            else
+                failStreak = 0
+            end
+        end
+    end
+end
+
+local function getFree()
+    prunePending()
+    local cur, mx = getCounter()
+    if not cur then return nil end
+    local limit = math.min(tonumber(maxB.Text) or 10, mx)
+    return limit - cur - #pending, cur, limit
+end
+
+local function sendOne(id)
+    local before = idPresent(id)
+    if not fire(id) then return false end
+    sent[id] = true
+    pending[#pending + 1] = {id = id, t = os.clock(), before = before}
+    return true
+end
+
 --========== TOMBOL ==========
 bScan.MouseButton1Click:Connect(function()
     local ids = collectIds()
@@ -227,35 +273,59 @@ end)
 bTest.MouseButton1Click:Connect(function()
     local id = nextId()
     if not id then setStatus("Tidak ada ID baru. Scan / isi manual."); return end
-    if fire(id) then
-        sent[id] = true
+    if sendOne(id) then
         setStatus("Test terkirim: " .. id .. "\nCek apakah masuk marketplace.")
     end
 end)
+
+--========== START: isi hanya jika ada slot kosong, kalau penuh menunggu ==========
+local function setRunUI(on)
+    bRun.Text = on and "STOP" or "START (isi slot kosong)"
+    bRun.BackgroundColor3 = on and Color3.fromRGB(200, 50, 50) or Color3.fromRGB(0, 150, 70)
+end
 
 bRun.MouseButton1Click:Connect(function()
     if running then running = false; return end
     if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return end
     if #collectIds() == 0 then setStatus("Tidak ada ID."); return end
-    running = true
-    bRun.Text = "STOP"; bRun.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    if not getCounter() then
+        setStatus("Counter x/10 tidak ketemu. Buka menu marketplace dulu.")
+        return
+    end
+    running = true; failStreak = 0; setRunUI(true)
     task.spawn(function()
-        local n, limit = 0, tonumber(maxB.Text) or 10
-        while running and n < limit do
-            local id = nextId()
-            if not id then break end
-            if not fire(id) then break end
-            sent[id] = true; n += 1
-            setStatus(("Terkirim %d/%d"):format(n, limit))
-            task.wait(tonumber(delayB.Text) or 5)
+        local n, total = 0, tonumber(maxB.Text) or 10
+        while running and n < total do
+            if failStreak >= 5 then
+                setStatus("Dihentikan: 5x crate tidak terverifikasi. Cek template/ID.")
+                break
+            end
+            local free, cur, lim = getFree()
+            if not free then
+                setStatus("Counter tidak terbaca. Buka menu marketplace.")
+                task.wait(2)
+            elseif free <= 0 then
+                setStatus(("Slot penuh %d/%d. Menunggu slot kosong... (terkirim %d/%d)")
+                    :format(cur, lim, n, total))
+                task.wait(0.5)
+            else
+                local id = nextId()
+                if not id then
+                    setStatus("Tidak ada ID crate baru di inventory.")
+                    break
+                end
+                if not sendOne(id) then break end
+                n += 1
+                setStatus(("Terkirim %d/%d (slot %d/%d)"):format(n, total, cur + 1, lim))
+                task.wait(minDelay())
+            end
         end
-        running = false
-        bRun.Text = "START (isi sekali)"; bRun.BackgroundColor3 = Color3.fromRGB(0, 150, 70)
-        setStatus("Selesai. Terkirim: " .. n)
+        running = false; setRunUI(false)
+        if n >= total then setStatus("Selesai. Terkirim: " .. n) end
     end)
 end)
 
---========== AUTO REFILL ==========
+--========== AUTO REFILL: selalu isi selama ada slot kosong ==========
 local function setAutoUI(on)
     bAuto.Text = on and "AUTO REFILL: ON" or "AUTO REFILL: OFF"
     bAuto.BackgroundColor3 = on and Color3.fromRGB(0, 160, 190) or Color3.fromRGB(120, 80, 200)
@@ -272,49 +342,34 @@ bAuto.MouseButton1Click:Connect(function()
         setStatus("Counter x/10 tidak ketemu. Buka menu marketplace dulu.")
         return
     end
-    auto = true; runId += 1; setAutoUI(true)
+    auto = true; failStreak = 0; runId += 1; setAutoUI(true)
     local myId = runId
     task.spawn(function()
-        local fails, refilled = 0, 0
+        local refilled = 0
         while auto and runId == myId do
-            local cur, mx = getCounter()
-            if not cur then
+            if failStreak >= 5 then
+                auto = false; setAutoUI(false)
+                setStatus("Dihentikan: 5x crate tidak terverifikasi. Cek template/ID.")
+                break
+            end
+            local free, cur, lim = getFree()
+            if not free then
                 setStatus("Counter tidak terbaca. Buka menu marketplace.")
                 task.wait(2)
-            else
-                local limit = math.min(tonumber(maxB.Text) or 10, mx)
-                if cur < limit then
-                    local id = nextId()
-                    if not id then
-                        setStatus(("Slot kosong (%d/%d) tapi tidak ada ID crate baru."):format(cur, limit))
-                        task.wait(3)
-                    else
-                        setStatus(("Slot kosong (%d/%d). Mengisi..."):format(cur, limit))
-                        fire(id); sent[id] = true
-                        local ok, t0 = false, os.clock()
-                        while os.clock() - t0 < 6 and auto and runId == myId do
-                            task.wait(0.3)
-                            local c = getCounter()
-                            if c and c > cur then ok = true; break end
-                        end
-                        if ok then
-                            fails = 0; refilled += 1
-                            task.wait(tonumber(delayB.Text) or 5)
-                        else
-                            fails += 1
-                            setStatus(("Counter tidak naik (%d/3)."):format(fails))
-                            if fails >= 3 then
-                                auto = false; setAutoUI(false)
-                                setStatus("Dihentikan: 3x gagal berturut-turut. Cek template/ID.")
-                                break
-                            end
-                            task.wait(2)
-                        end
-                    end
+            elseif free > 0 then
+                local id = nextId()
+                if not id then
+                    setStatus(("Slot kosong %d tapi tidak ada ID crate baru."):format(free))
+                    task.wait(3)
                 else
-                    setStatus(("Slot penuh %d/%d. Memantau... (refill: %d)"):format(cur, limit, refilled))
-                    task.wait(1)
+                    sendOne(id); refilled += 1
+                    setStatus(("Mengisi slot kosong (%d/%d, sisa kosong %d). Total refill: %d")
+                        :format(cur, lim, free - 1, refilled))
+                    task.wait(minDelay())
                 end
+            else
+                setStatus(("Slot penuh %d/%d. Memantau... (refill: %d)"):format(cur, lim, refilled))
+                task.wait(0.5)
             end
         end
     end)
