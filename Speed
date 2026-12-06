@@ -1,4 +1,4 @@
---// Auto List Replay v5.1 (Fix Counter + Smart Start + Auto Refill + Minimize + Anti AFK)
+--// Auto List Replay v5.2 (tanpa pengaman, berhenti hanya manual)
 local Players = game:GetService("Players")
 local VirtualUser = game:GetService("VirtualUser")
 local lp = Players.LocalPlayer
@@ -64,7 +64,7 @@ local function btn(t, x, y, w, col, parent)
 end
 
 mk("TextLabel", {Size = UDim2.new(1, -40, 0, 28), Position = UDim2.new(0, 8, 0, 0),
-    BackgroundTransparency = 1, Text = "Auto List Replay v5.1", TextColor3 = Color3.new(1, 1, 1),
+    BackgroundTransparency = 1, Text = "Auto List Replay v5.2", TextColor3 = Color3.new(1, 1, 1),
     Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left}, main)
 local bMin = btn("-", 226, 2, 28, Color3.fromRGB(90, 90, 130), main)
 bMin.Size = UDim2.new(0, 28, 0, 24)
@@ -233,9 +233,9 @@ local function fire(id)
     return true
 end
 
---========== LOOP ISI SLOT (dipakai START & AUTO REFILL) ==========
-local function fillLoop(isActive, stopWhenNoId)
-    local sentCount, fails = 0, 0
+--========== LOOP ISI SLOT (tanpa pengaman, berhenti hanya manual) ==========
+local function fillLoop(isActive)
+    local sentCount = 0
     while isActive() do
         local cur, mx = getCounter()
         if not cur then
@@ -250,20 +250,17 @@ local function fillLoop(isActive, stopWhenNoId)
             else
                 local id = nextId()
                 if not id then
-                    if stopWhenNoId then return "ID crate habis" end
-                    setStatus(("Slot kosong (%d/%d) tapi tidak ada ID crate baru."):format(cur, limit))
+                    setStatus(("Slot kosong (%d/%d) tapi tidak ada ID crate baru. Menunggu..."):format(cur, limit))
                     task.wait(3)
                 else
-                    if not fire(id) then return "Template belum ada" end
-                    sent[id] = true
-                    sentCount += 1
-                    setStatus(("Slot kosong (%d/%d). Mengirim crate... (terkirim: %d)")
-                        :format(cur, limit, sentCount))
-                    task.wait(tonumber(delayB.Text) or 3)
-                    local c = getCounter()
-                    if c and c <= cur then fails += 1 else fails = 0 end
-                    if fails >= 5 then
-                        return "5x kirim tanpa counter naik. Cek template/ID"
+                    if not fire(id) then
+                        task.wait(2)
+                    else
+                        sent[id] = true
+                        sentCount += 1
+                        setStatus(("Slot kosong (%d/%d). Mengirim crate... (terkirim: %d)")
+                            :format(cur, limit, sentCount))
+                        task.wait(tonumber(delayB.Text) or 3)
                     end
                 end
             end
@@ -302,16 +299,10 @@ bRun.MouseButton1Click:Connect(function()
         return
     end
     if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return end
-    if #collectIds() == 0 then setStatus("Tidak ada ID."); return end
-    if not getCounter() then setStatus("Counter x/10 tidak ketemu. Buka menu marketplace dulu."); return end
     running = true; startToken += 1; setRunUI(true)
     local my = startToken
     task.spawn(function()
-        local reason = fillLoop(function() return running and startToken == my end, true)
-        if startToken == my then
-            running = false; setRunUI(false)
-            setStatus("START selesai: " .. reason)
-        end
+        fillLoop(function() return running and startToken == my end)
     end)
 end)
 
@@ -328,14 +319,9 @@ bAuto.MouseButton1Click:Connect(function()
         return
     end
     if not template then setStatus("Template belum ada. Put on Sale 1x manual dulu."); return end
-    if not getCounter() then setStatus("Counter x/10 tidak ketemu. Buka menu marketplace dulu."); return end
     auto = true; autoToken += 1; setAutoUI(true)
     local my = autoToken
     task.spawn(function()
-        local reason = fillLoop(function() return auto and autoToken == my end, false)
-        if autoToken == my then
-            auto = false; setAutoUI(false)
-            setStatus("Auto refill berhenti: " .. reason)
-        end
+        fillLoop(function() return auto and autoToken == my end)
     end)
 end)
